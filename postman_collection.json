@@ -1,0 +1,478 @@
+{
+  "info": {
+    "name": "TaskFlow API",
+    "description": "Project/Task management API: JWT auth, project & task CRUD with per-user authorization, Celery-backed notifications, Redis-cached task search, and operational health/metrics endpoints.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_postman_id": "d6f2a9d0-2f7a-4c8a-8a2e-3f1b5d6c7a10"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{access_token}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:8000", "type": "string" },
+    { "key": "username", "value": "alice", "type": "string" },
+    { "key": "password", "value": "AlicePass123", "type": "string" },
+    { "key": "assignee_username", "value": "bob", "type": "string" },
+    { "key": "assignee_password", "value": "BobPass123", "type": "string" },
+    { "key": "access_token", "value": "", "type": "string" },
+    { "key": "refresh_token", "value": "", "type": "string" },
+    { "key": "assignee_id", "value": "", "type": "string" },
+    { "key": "project_id", "value": "", "type": "string" },
+    { "key": "task_id", "value": "", "type": "string" },
+    { "key": "notification_id", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Signup",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{username}}\",\n  \"email\": \"{{username}}@example.com\",\n  \"password\": \"{{password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/app/auth/signup/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "auth", "signup", ""]
+            },
+            "description": "Creates a user. Password is hashed (Argon2) and never returned in the response."
+          },
+          "response": []
+        },
+        {
+          "name": "Signup Assignee",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{assignee_username}}\",\n  \"email\": \"{{assignee_username}}@example.com\",\n  \"password\": \"{{assignee_password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/app/auth/signup/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "auth", "signup", ""]
+            },
+            "description": "Second user, used as a task assignee to demonstrate reassignment notifications."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('assignee_id', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"{{password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/app/auth/login/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "auth", "login", ""]
+            },
+            "description": "Obtains a JWT access/refresh pair. Sets {{access_token}} and {{refresh_token}} for subsequent requests."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('login succeeded', () => pm.response.code === 200);",
+                  "const body = pm.response.json();",
+                  "if (body.access) {",
+                  "    pm.collectionVariables.set('access_token', body.access);",
+                  "    pm.collectionVariables.set('refresh_token', body.refresh);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Refresh Token",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh\": \"{{refresh_token}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/app/auth/login/refresh/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "auth", "login", "refresh", ""]
+            },
+            "description": "Exchanges the refresh token for a new access token (refresh tokens rotate)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.access) {",
+                  "    pm.collectionVariables.set('access_token', body.access);",
+                  "}",
+                  "if (body.refresh) {",
+                  "    pm.collectionVariables.set('refresh_token', body.refresh);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Projects",
+      "item": [
+        {
+          "name": "List Projects",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/app/projects/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "projects", ""]
+            },
+            "description": "Only returns projects owned by the authenticated user."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Project",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Launch Plan\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/app/projects/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "projects", ""]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('project_id', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Retrieve Project",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/app/projects/{{project_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "projects", "{{project_id}}", ""]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Project",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Launch Plan (renamed)\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/app/projects/{{project_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "projects", "{{project_id}}", ""]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Tasks",
+      "item": [
+        {
+          "name": "Create Task",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project\": {{project_id}},\n  \"title\": \"Write onboarding docs\",\n  \"status\": \"todo\",\n  \"due_date\": \"2026-08-01T00:00:00Z\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/app/tasks/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "tasks", ""]
+            },
+            "description": "project must be owned by the caller. due_date is set in the past on purpose so the overdue Celery job has something to notify on. No assignee yet - set in 'Reassign Task' so that request actually demonstrates a reassignment (old != new triggers the notification)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('task_id', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "List Tasks",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/app/tasks/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "tasks", ""]
+            },
+            "description": "Paginated. Response is cached in Redis per user+querystring."
+          },
+          "response": []
+        },
+        {
+          "name": "List Tasks - Filter by status",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/app/tasks/?status=todo",
+              "host": ["{{base_url}}"],
+              "path": ["app", "tasks", ""],
+              "query": [{ "key": "status", "value": "todo" }]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Tasks - Filter by assignee",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/app/tasks/?assignee={{assignee_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["app", "tasks", ""],
+              "query": [{ "key": "assignee", "value": "{{assignee_id}}" }]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Tasks - Filter by due date range",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/app/tasks/?due_date_after=2026-01-01T00:00:00Z&due_date_before=2026-12-31T00:00:00Z",
+              "host": ["{{base_url}}"],
+              "path": ["app", "tasks", ""],
+              "query": [
+                { "key": "due_date_after", "value": "2026-01-01T00:00:00Z" },
+                { "key": "due_date_before", "value": "2026-12-31T00:00:00Z" }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Tasks - Paginated",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/app/tasks/?page=1",
+              "host": ["{{base_url}}"],
+              "path": ["app", "tasks", ""],
+              "query": [{ "key": "page", "value": "1" }]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve Task",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/app/tasks/{{task_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "tasks", "{{task_id}}", ""]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Task Status",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"done\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/app/tasks/{{task_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "tasks", "{{task_id}}", ""]
+            },
+            "description": "Invalidates the Redis task-list cache for the project owner and assignee."
+          },
+          "response": []
+        },
+        {
+          "name": "Reassign Task",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignee\": {{assignee_id}}\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/app/tasks/{{task_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "tasks", "{{task_id}}", ""]
+            },
+            "description": "Changing assignee triggers app.tasks.notify_reassignment asynchronously via Celery - check the Notifications endpoint (as the new assignee) after a moment."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "item": [
+        {
+          "name": "List My Notifications",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/app/notifications/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "notifications", ""]
+            },
+            "description": "Read-only; only ever returns notifications belonging to the authenticated user. Login as the assignee first to see reassignment/overdue notifications created by the Celery worker."
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve Notification",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/app/notifications/{{notification_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "notifications", "{{notification_id}}", ""]
+            },
+            "description": "Set the {{notification_id}} collection variable to an id from 'List My Notifications' first (notifications are created asynchronously by Celery, so there's nothing to fetch until the worker has run)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Operational",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/health/",
+              "host": ["{{base_url}}"],
+              "path": ["health", ""]
+            },
+            "description": "Checks DB and Redis connectivity. Returns 503 if either is down."
+          },
+          "response": []
+        },
+        {
+          "name": "Metrics",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/metrics/",
+              "host": ["{{base_url}}"],
+              "path": ["metrics", ""]
+            },
+            "description": "Prometheus-exposition-format counters for users, projects, tasks (by status), and notifications."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Cleanup",
+      "item": [
+        {
+          "name": "Delete Task",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{base_url}}/app/tasks/{{task_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "tasks", "{{task_id}}", ""]
+            },
+            "description": "Run these last - deleting the project first would cascade-delete the task anyway, but this demonstrates the task DELETE endpoint explicitly."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Project",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{base_url}}/app/projects/{{project_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["app", "projects", "{{project_id}}", ""]
+            },
+            "description": "Cascades and deletes any remaining tasks/notifications for this project too."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
